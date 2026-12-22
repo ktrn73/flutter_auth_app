@@ -1,7 +1,7 @@
 name: flutter_auth_app
-description: "Flutter web app with Supabase and Firebase authentication"
+description: "Flutter web app: Supabase + Firebase auth, Firestore, push (FCM), GlitchTip"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -9,10 +9,23 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Авторизация и базы данных
   supabase_flutter: ^2.9.0
-  firebase_core: ^4.0.0
-  firebase_auth: ^6.0.0
-  firebase_database: ^12.0.0
+  firebase_core: ^5.3.0
+  firebase_auth: ^7.0.1
+  firebase_database: ^13.0.1
+  cloud_firestore: ^7.1.0
+  # Push-уведомления (FCM)
+  firebase_messaging: ^17.2.0
+  # Мониторинг ошибок (GlitchTip совместим с Sentry SDK)
+  sentry_flutter: ^10.7.0
+  # HTTP, состояние, хранение
+  http: ^1.6.0
+  get: ^4.7.2
+  shared_preferences: ^2.5.3
+  crypto: ^3.0.7
+  image_picker: ^1.1.2
+  web: ^1.1.0
 
 dev_dependencies:
   flutter_test:
@@ -20,3 +33,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/
