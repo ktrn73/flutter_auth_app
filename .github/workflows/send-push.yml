@@ -1,0 +1,49 @@
+name: Send push notification
+
+# Программная отправка push всем сохранённым токенам (fcm_tokens в Realtime DB)
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Заголовок
+        default: Привет из GitHub Actions
+      body:
+        description: Текст
+        default: Это push-уведомление отправлено программно
+      method:
+        description: Чем отправить
+        type: choice
+        options: [node, python, both]
+        default: both
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    env:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
+      PUSH_TITLE: ${{ inputs.title }}
+      PUSH_LINK: https://ktrn73.github.io/flutter_auth_app/
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Send with Node.js
+        if: inputs.method != 'python'
+        env:
+          PUSH_BODY: ${{ inputs.body }} (Node.js)
+        run: |
+          npm install --no-save firebase-admin
+          node scripts/send_push.js
+
+      - uses: actions/setup-python@v5
+        if: inputs.method != 'node'
+        with:
+          python-version: "3.12"
+
+      - name: Send with Python
+        if: inputs.method != 'node'
+        env:
+          PUSH_BODY: ${{ inputs.body }} (Python)
+        run: |
+          pip install firebase-admin
+          python scripts/send_push.py
