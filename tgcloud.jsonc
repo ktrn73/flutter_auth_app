@@ -1,0 +1,8 @@
+// Telegram Serverless: статический хостинг (аналог GitHub Pages).
+// Деплой: npx tgcloud push (в GitHub Actions — с переменной TGCLOUD_TOKEN).
+{
+  "static": {
+    "source": "build/tgcloud",
+    "spa": true
+  }
+}
