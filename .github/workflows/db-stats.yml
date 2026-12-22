@@ -1,0 +1,90 @@
+name: Firebase DB Stats
+
+# Пингует Firebase (и Supabase), считает записи и пишет результат в stats/db-stats.md.
+# cron — частота запуска: каждый день в 09:00 UTC (12:00 по Москве).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 9 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  count-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Firebase Admin SDK
+        run: pip install firebase-admin
+
+      - name: Count documents in Firebase
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          python - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import firebase_admin
+          from firebase_admin import credentials, firestore, db
+
+          key = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
+          firebase_admin.initialize_app(credentials.Certificate(key),
+                                        {"databaseURL": os.environ["FIREBASE_DATABASE_URL"]})
+          fs = firestore.client()
+
+          rows = []
+          for name in ["users", "posts"]:
+              count = fs.collection(name).count().get()[0][0].value
+              print(f"Firestore {name}: {count}")
+              rows.append(("Firestore", name, count))
+
+          for node in ["users", "fcm_tokens"]:
+              data = db.reference(node).get(shallow=True) or {}
+              print(f"Realtime DB {node}: {len(data)}")
+              rows.append(("Realtime DB", node, len(data)))
+
+          try:
+              req = urllib.request.Request(
+                  os.environ["SUPABASE_URL"] + "/rest/v1/Users?select=id",
+                  headers={"apikey": os.environ["SUPABASE_ANON_KEY"],
+                           "Authorization": "Bearer " + os.environ["SUPABASE_ANON_KEY"],
+                           "Prefer": "count=exact", "Range": "0-0"})
+              with urllib.request.urlopen(req) as r:
+                  total = int(r.headers["Content-Range"].split("/")[-1])
+              print(f"Supabase Users: {total}")
+              rows.append(("Supabase", "Users", total))
+          except Exception as e:
+              print("Supabase error:", e)
+
+          os.makedirs("stats", exist_ok=True)
+          with open("stats/db-stats.md", "w", encoding="utf-8") as file:
+              file.write("# Firebase DB Stats\n\n")
+              file.write("| База | Коллекция | Документов |\n")
+              file.write("|---|---|---|\n")
+              for base, name, count in rows:
+                  file.write(f"| {base} | {name} | {count} |\n")
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add stats/db-stats.md
+          if git diff --cached --quiet; then
+            echo "Количество документов не изменилось"
+          else
+            git commit -m "Update Firebase DB stats [skip ci]"
+            git push
+          fi
