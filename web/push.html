@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Web push (Firebase Cloud Messaging) — JavaScript</title>
+  <link rel="icon" type="image/png" href="favicon.png"/>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; color: #222; }
+    h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 28px; }
+    button { padding: 8px 14px; margin: 4px 6px 4px 0; border-radius: 8px; border: 1px solid #3f51b5; background: #3f51b5; color: #fff; cursor: pointer; }
+    button.secondary { background: #fff; color: #3f51b5; }
+    code, textarea { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+    textarea { width: 100%; height: 80px; }
+    .box { background: #f5f5ff; border-radius: 10px; padding: 12px; margin: 8px 0; }
+    #log li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>Push-уведомления на чистом JavaScript</h1>
+  <p><a href="./">← назад во Flutter-приложение</a></p>
+
+  <div class="box">
+    <div id="user">Не выполнен вход</div>
+    <button id="login">Войти через Google</button>
+    <button id="logout" class="secondary">Выйти</button>
+  </div>
+
+  <h2>1. Разрешение и токен устройства</h2>
+  <p>Нажмите кнопку: браузер спросит разрешение, затем <code>getToken()</code> с VAPID-ключом выдаст
+    уникальный токен устройства. Он сохраняется в Realtime DB: <code>fcm_tokens/&lt;uid&gt;</code>.</p>
+  <button id="token">Разрешить уведомления и получить токен</button>
+  <div id="status" class="box">—</div>
+  <textarea id="tokenOut" readonly placeholder="Здесь появится токен"></textarea>
+
+  <h2>2. Отправка тестового уведомления</h2>
+  <ul>
+    <li>Firebase Console → DevOps &amp; Engagement → <b>Messaging</b> → «Send test message» → вставить токен.</li>
+    <li>Программно: GitHub → Actions → <b>Send push notification</b> → Run workflow (Node.js и Python, firebase-admin).</li>
+  </ul>
+
+  <h2>3. Service worker работает в фоне</h2>
+  <p>Внутри <code>firebase-messaging-sw.js</code> стоит <code>setInterval</code>: раз в 15 секунд он пишет в БД
+    последнюю временную метку. Значение ниже обновляется в реальном времени (<code>onValue</code>):</p>
+  <div id="heartbeat" class="box">—</div>
+
+  <h2>Полученные сообщения (вкладка открыта)</h2>
+  <ul id="log"></ul>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+    import { getDatabase, ref, set, onValue } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-database.js';
+    import { getMessaging, getToken, onMessage, isSupported } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-messaging.js';
+
+    // Значения подставляет GitHub Actions при сборке (из Secrets репозитория)
+    const firebaseConfig = {
+      apiKey: '__FIREBASE_API_KEY__',
+      authDomain: '__FIREBASE_AUTH_DOMAIN__',
+      databaseURL: '__FIREBASE_DATABASE_URL__',
+      projectId: '__FIREBASE_PROJECT_ID__',
+      messagingSenderId: '__FIREBASE_MESSAGING_SENDER_ID__',
+      appId: '__FIREBASE_APP_ID__',
+    };
+    const VAPID_KEY = '__FCM_VAPID_KEY__';
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const database = getDatabase(app);
+    const $ = (id) => document.getElementById(id);
+    const status = (t) => { $('status').textContent = t; };
+    let user = null;
+
+    $('login').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => status(e.message));
+    $('logout').onclick = () => signOut(auth);
+    onAuthStateChanged(auth, (u) => {
+      user = u;
+      $('user').textContent = u ? `Вы вошли: ${u.displayName || ''} (${u.email})` : 'Не выполнен вход';
+    });
+
+    onValue(ref(database, 'sw_heartbeat/last'), (snap) => {
+      const v = snap.val();
+      $('heartbeat').textContent = v ? `${v.ts} • событий: ${v.ticks} • ${v.kind} ${v.info || ''}` : 'Пока нет данных (сначала получите токен)';
+    });
+
+    $('token').onclick = async () => {
+      try {
+        if (!(await isSupported())) return status('Этот браузер не поддерживает web push');
+        if (!user) return status('Сначала войдите через Google');
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') return status('Разрешение: ' + permission + '. Разрешите уведомления (значок слева в адресной строке).');
+
+        // Регистрируем service worker вручную и ждём, пока он станет активным
+        const registration = await navigator.serviceWorker.register('firebase-messaging-sw.js', {
+          scope: 'firebase-cloud-messaging-push-scope', // та же область, что использует Firebase по умолчанию
+        });
+        // ждём активации
+        const sw = registration.installing || registration.waiting || registration.active;
+        if (sw && sw.state !== 'activated') {
+          await new Promise((res) => { sw.addEventListener('statechange', () => sw.state === 'activated' && res()); setTimeout(res, 5000); });
+        }
+        if (registration.active?.state !== 'activated') {
+          console.warn('SW ещё не активирован, состояние:', registration.active?.state);
+        }
+
+        const messaging = getMessaging(app);
+        const currentToken = await getToken(messaging, {
+          vapidKey: VAPID_KEY,
+          serviceWorkerRegistration: registration,
+        });
+
+        if (currentToken && user) {
+          console.log('Токен устройства:', currentToken);
+          await set(ref(database, 'fcm_tokens/' + user.uid), {
+            token: currentToken,
+            email: user.email,
+            platform: 'js-web',
+            updatedAt: new Date().toISOString(),
+          });
+          $('tokenOut').value = currentToken;
+          status('Готово: токен сохранён в fcm_tokens/' + user.uid);
+        } else {
+          status('Токен не получен');
+        }
+
+        onMessage(messaging, (payload) => {
+          const n = payload.notification || payload.data || {};
+          const li = document.createElement('li');
+          li.textContent = `${new Date().toLocaleTimeString()} — ${n.title || ''}: ${n.body || ''}`;
+          $('log').prepend(li);
+          new Notification(n.title || 'Сообщение', { body: n.body || '', icon: 'icons/Icon-192.png' });
+        });
+      } catch (e) {
+        console.error(e);
+        status('Ошибка: ' + e.message);
+      }
+    };
+  </script>
+</body>
+</html>
